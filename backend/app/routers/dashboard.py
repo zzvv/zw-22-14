@@ -79,29 +79,21 @@ def revenue_stats(
         func.date(Boarding.paid_at).label('date'),
         func.sum(Boarding.paid_amount).label('paid')
     ).filter(
-        Boarding.payment_status == 'paid',
         Boarding.paid_amount > 0,
+        Boarding.paid_at.isnot(None),
         func.date(Boarding.paid_at) >= start_dt,
         func.date(Boarding.paid_at) <= end_dt
     ).group_by(func.date(Boarding.paid_at)).all()
 
-    boarding_paid_by_checkout = db.query(
-        func.date(Boarding.check_out).label('date'),
-        func.sum(Boarding.total_fee - Boarding.paid_amount).label('paid')
-    ).filter(
-        Boarding.payment_status != 'paid',
-        Boarding.status == 'checked_out',
-        Boarding.total_fee > 0,
-        Boarding.paid_amount > 0,
-        func.date(Boarding.check_out) >= start_dt,
-        func.date(Boarding.check_out) <= end_dt
-    ).group_by(func.date(Boarding.check_out)).all()
-
     boarding_unpaid_checked_out = db.query(
         func.date(Boarding.check_out).label('date'),
-        func.sum(Boarding.total_fee - Boarding.paid_amount).label('unpaid')
+        func.sum(
+            case(
+                (Boarding.total_fee > Boarding.paid_amount, Boarding.total_fee - Boarding.paid_amount),
+                else_=0
+            )
+        ).label('unpaid')
     ).filter(
-        Boarding.payment_status != 'paid',
         Boarding.status == 'checked_out',
         Boarding.total_fee > 0,
         func.date(Boarding.check_out) >= start_dt,
@@ -147,9 +139,6 @@ def revenue_stats(
 
     boarding_paid_dict = {}
     for b in boarding_paid_stats:
-        date_str = str(b.date)
-        boarding_paid_dict[date_str] = boarding_paid_dict.get(date_str, Decimal('0')) + round2(b.paid or 0)
-    for b in boarding_paid_by_checkout:
         date_str = str(b.date)
         boarding_paid_dict[date_str] = boarding_paid_dict.get(date_str, Decimal('0')) + round2(b.paid or 0)
 
