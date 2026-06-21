@@ -57,6 +57,9 @@ def revenue_stats(
     start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
     end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
 
+    def round2(d):
+        return Decimal(d).quantize(Decimal('0.00'))
+
     sale_stats = db.query(
         func.date(SaleOrder.created_at).label('date'),
         func.sum(case(
@@ -73,21 +76,45 @@ def revenue_stats(
     ).group_by(func.date(SaleOrder.created_at)).all()
 
     boarding_paid_stats = db.query(
-        func.date(Boarding.check_out).label('date'),
-        func.sum(Boarding.total_fee).label('paid')
+        func.date(Boarding.paid_at).label('date'),
+        func.sum(Boarding.paid_amount).label('paid')
     ).filter(
+        Boarding.payment_status == 'paid',
+        Boarding.paid_amount > 0,
+        func.date(Boarding.paid_at) >= start_dt,
+        func.date(Boarding.paid_at) <= end_dt
+    ).group_by(func.date(Boarding.paid_at)).all()
+
+    boarding_paid_by_checkout = db.query(
+        func.date(Boarding.check_out).label('date'),
+        func.sum(Boarding.total_fee - Boarding.paid_amount).label('paid')
+    ).filter(
+        Boarding.payment_status != 'paid',
+        Boarding.status == 'checked_out',
+        Boarding.total_fee > 0,
+        Boarding.paid_amount > 0,
+        func.date(Boarding.check_out) >= start_dt,
+        func.date(Boarding.check_out) <= end_dt
+    ).group_by(func.date(Boarding.check_out)).all()
+
+    boarding_unpaid_checked_out = db.query(
+        func.date(Boarding.check_out).label('date'),
+        func.sum(Boarding.total_fee - Boarding.paid_amount).label('unpaid')
+    ).filter(
+        Boarding.payment_status != 'paid',
         Boarding.status == 'checked_out',
         Boarding.total_fee > 0,
         func.date(Boarding.check_out) >= start_dt,
         func.date(Boarding.check_out) <= end_dt
     ).group_by(func.date(Boarding.check_out)).all()
 
-    boarding_unpaid_stats = db.query(
+    boarding_unpaid_checked_in = db.query(
         func.date(end_dt).label('date'),
         func.sum(
             case(
-                (Boarding.total_fee > 0, Boarding.total_fee),
-                else_=Boarding.daily_fee * (func.datediff(func.date(end_dt), func.date(Boarding.check_in)) + 1)
+                (Boarding.total_fee > Boarding.paid_amount, Boarding.total_fee - Boarding.paid_amount),
+                (Boarding.total_fee == 0, Boarding.daily_fee * (func.datediff(func.date(end_dt), func.date(Boarding.check_in)) + 1) - Boarding.paid_amount),
+                else_=0
             )
         ).label('unpaid')
     ).filter(
@@ -97,8 +124,11 @@ def revenue_stats(
 
     training_sessions = db.query(
         func.date(TrainingSession.session_date).label('date'),
-        TrainingOrder.status.label('order_status'),
-        func.sum(TrainingOrder.amount / TrainingOrder.total_sessions).label('session_amount')
+        TrainingOrder.payment_status.label('payment_status'),
+        TrainingOrder.paid_amount.label('paid_amount'),
+        TrainingOrder.amount.label('total_amount'),
+        TrainingOrder.total_sessions.label('total_sessions'),
+        func.count(TrainingSession.id).label('session_count')
     ).join(
         TrainingOrder, TrainingSession.order_id == TrainingOrder.id
     ).filter(
@@ -107,26 +137,53 @@ def revenue_stats(
         func.date(TrainingSession.session_date) <= end_dt
     ).group_by(
         func.date(TrainingSession.session_date),
-        TrainingOrder.status
+        TrainingOrder.payment_status,
+        TrainingOrder.paid_amount,
+        TrainingOrder.amount,
+        TrainingOrder.total_sessions
     ).all()
 
-    sale_dict = {str(s.date): (s.paid or 0, s.unpaid or 0) for s in sale_stats}
+    sale_dict = {str(s.date): (round2(s.paid or 0), round2(s.unpaid or 0)) for s in sale_stats}
 
-    boarding_paid_dict = {str(b.date): (b.paid or 0) for b in boarding_paid_stats}
-    boarding_unpaid_dict = {str(b.date): (b.unpaid or 0) for b in boarding_unpaid_stats}
+    boarding_paid_dict = {}
+    for b in boarding_paid_stats:
+        date_str = str(b.date)
+        boarding_paid_dict[date_str] = boarding_paid_dict.get(date_str, Decimal('0')) + round2(b.paid or 0)
+    for b in boarding_paid_by_checkout:
+        date_str = str(b.date)
+        boarding_paid_dict[date_str] = boarding_paid_dict.get(date_str, Decimal('0')) + round2(b.paid or 0)
 
-    def round2(d):
-        return Decimal(d).quantize(Decimal('0.00'))
+    boarding_unpaid_dict = {}
+    for b in boarding_unpaid_checked_out:
+        date_str = str(b.date)
+        boarding_unpaid_dict[date_str] = boarding_unpaid_dict.get(date_str, Decimal('0')) + round2(b.unpaid or 0)
+    for b in boarding_unpaid_checked_in:
+        date_str = str(b.date)
+        boarding_unpaid_dict[date_str] = boarding_unpaid_dict.get(date_str, Decimal('0')) + round2(b.unpaid or 0)
 
     training_paid_dict = {}
     training_unpaid_dict = {}
     for t in training_sessions:
         date_str = str(t.date)
-        amount = round2(t.session_amount or 0)
-        if t.order_status == 'completed':
-            training_paid_dict[date_str] = training_paid_dict.get(date_str, Decimal('0')) + amount
+        total_amount = Decimal(str(t.total_amount or 0))
+        paid_amount = Decimal(str(t.paid_amount or 0))
+        total_sessions = t.total_sessions or 1
+        per_session = total_amount / total_sessions
+        sessions_in_day = t.session_count or 1
+        amount_for_day = per_session * sessions_in_day
+
+        if t.payment_status == 'paid':
+            training_paid_dict[date_str] = training_paid_dict.get(date_str, Decimal('0')) + round2(amount_for_day)
         else:
-            training_unpaid_dict[date_str] = training_unpaid_dict.get(date_str, Decimal('0')) + amount
+            unpaid_total = total_amount - paid_amount
+            if unpaid_total > 0:
+                unpaid_per_session = unpaid_total / total_sessions
+                unpaid_for_day = unpaid_per_session * sessions_in_day
+                training_unpaid_dict[date_str] = training_unpaid_dict.get(date_str, Decimal('0')) + round2(unpaid_for_day)
+            if paid_amount > 0:
+                paid_per_session = paid_amount / total_sessions
+                paid_for_day = paid_per_session * sessions_in_day
+                training_paid_dict[date_str] = training_paid_dict.get(date_str, Decimal('0')) + round2(paid_for_day)
 
     trend = []
     total_sale_paid = total_sale_unpaid = Decimal('0')
@@ -137,17 +194,13 @@ def revenue_stats(
     while current <= end_dt:
         date_str = current.isoformat()
         s_paid, s_unpaid = sale_dict.get(date_str, (Decimal('0'), Decimal('0')))
-        b_paid = boarding_paid_dict.get(date_str, Decimal('0'))
-        b_unpaid = boarding_unpaid_dict.get(date_str, Decimal('0'))
-        t_paid = training_paid_dict.get(date_str, Decimal('0'))
-        t_unpaid = training_unpaid_dict.get(date_str, Decimal('0'))
+        b_paid = round2(boarding_paid_dict.get(date_str, Decimal('0')))
+        b_unpaid = round2(boarding_unpaid_dict.get(date_str, Decimal('0')))
+        t_paid = round2(training_paid_dict.get(date_str, Decimal('0')))
+        t_unpaid = round2(training_unpaid_dict.get(date_str, Decimal('0')))
 
         s_paid = round2(s_paid)
         s_unpaid = round2(s_unpaid)
-        b_paid = round2(b_paid)
-        b_unpaid = round2(b_unpaid)
-        t_paid = round2(t_paid)
-        t_unpaid = round2(t_unpaid)
 
         total_sale_paid += s_paid
         total_sale_unpaid += s_unpaid
@@ -206,19 +259,15 @@ def trainer_stats(
     def round2(d):
         return Decimal(d).quantize(Decimal('0.00'))
 
-    session_stats = db.query(
+    sessions = db.query(
         TrainingSession.trainer_id,
         Staff.name,
-        func.count(TrainingSession.id).label('session_count'),
-        func.sum(TrainingSession.duration_minutes).label('total_duration'),
-        func.sum(func.round(case(
-            (TrainingOrder.status == 'completed', TrainingOrder.amount / TrainingOrder.total_sessions),
-            else_=0
-        ), 2)).label('paid_amount'),
-        func.sum(func.round(case(
-            (TrainingOrder.status.in_(['active']), TrainingOrder.amount / TrainingOrder.total_sessions),
-            else_=0
-        ), 2)).label('unpaid_amount')
+        TrainingSession.id.label('session_id'),
+        TrainingSession.duration_minutes,
+        TrainingOrder.payment_status.label('payment_status'),
+        TrainingOrder.paid_amount.label('paid_amount'),
+        TrainingOrder.amount.label('total_amount'),
+        TrainingOrder.total_sessions.label('total_sessions')
     ).join(
         Staff, TrainingSession.trainer_id == Staff.id
     ).join(
@@ -227,17 +276,47 @@ def trainer_stats(
         func.date(TrainingSession.session_date) >= start_dt,
         func.date(TrainingSession.session_date) <= end_dt,
         TrainingSession.status == 'completed'
-    ).group_by(TrainingSession.trainer_id, Staff.name).all()
+    ).all()
+
+    trainer_agg = {}
+    for s in sessions:
+        key = (s.trainer_id, s.name)
+        if key not in trainer_agg:
+            trainer_agg[key] = {
+                'session_count': 0,
+                'total_duration': 0,
+                'paid_amount': Decimal('0'),
+                'unpaid_amount': Decimal('0')
+            }
+        agg = trainer_agg[key]
+        agg['session_count'] += 1
+        agg['total_duration'] += (s.duration_minutes or 0)
+
+        total_amount = Decimal(str(s.total_amount or 0))
+        paid_amount = Decimal(str(s.paid_amount or 0))
+        total_sessions = s.total_sessions or 1
+        per_session = total_amount / total_sessions
+
+        if s.payment_status == 'paid':
+            agg['paid_amount'] += round2(per_session)
+        else:
+            unpaid_total = total_amount - paid_amount
+            if unpaid_total > 0:
+                unpaid_per_session = unpaid_total / total_sessions
+                agg['unpaid_amount'] += round2(unpaid_per_session)
+            if paid_amount > 0:
+                paid_per_session = paid_amount / total_sessions
+                agg['paid_amount'] += round2(paid_per_session)
 
     trainers = []
-    for s in session_stats:
-        paid = round2(s.paid_amount or 0)
-        unpaid = round2(s.unpaid_amount or 0)
+    for (trainer_id, trainer_name), agg in trainer_agg.items():
+        paid = round2(agg['paid_amount'])
+        unpaid = round2(agg['unpaid_amount'])
         trainers.append(TrainerStatsItem(
-            trainer_id=s.trainer_id,
-            trainer_name=s.name,
-            total_sessions=s.session_count or 0,
-            total_duration_minutes=s.total_duration or 0,
+            trainer_id=trainer_id,
+            trainer_name=trainer_name,
+            total_sessions=agg['session_count'],
+            total_duration_minutes=agg['total_duration'],
             total_amount=round2(paid + unpaid),
             paid_amount=paid,
             unpaid_amount=unpaid
