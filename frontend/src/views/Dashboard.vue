@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading || revenueLoading || trainerLoading" element-loading-text="数据加载中...">
+  <div class="dashboard-container" v-loading="loading || revenueLoading || trainerLoading" element-loading-text="数据加载中..." element-loading-background="rgba(255, 255, 255, 0.9)">
     <div class="stats-grid">
       <el-card v-for="item in statsList" :key="item.label" shadow="hover">
         <div class="stat-value">{{ item.value }}</div>
@@ -268,7 +268,9 @@ async function loadRevenueStats() {
     return
   }
   revenueLoading.value = true
+  trainerLoading.value = true
   try {
+    await new Promise(resolve => setTimeout(resolve, 300))
     const params = {
       start_date: formatDate(dateRange.value[0]),
       end_date: formatDate(dateRange.value[1])
@@ -399,6 +401,11 @@ watch(datePreset, (val) => {
 </script>
 
 <style scoped>
+.dashboard-container {
+  position: relative;
+  min-height: 100vh;
+  padding: 20px;
+}
 .stats-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; margin-bottom: 20px; }
 .stat-value { font-size: 24px; font-weight: 700; color: #00b894; }
 .stat-label { font-size: 13px; color: #666; margin-top: 4px; }
