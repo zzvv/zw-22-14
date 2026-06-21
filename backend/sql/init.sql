@@ -172,9 +172,9 @@ CREATE TABLE IF NOT EXISTS sale_items (
 
 -- seed
 INSERT INTO users (username, password_hash, real_name, role) VALUES
-('admin', '$2b$12$K0ByB.6YI2/OYrB4fQOYLe6QdRg6XnYlYqYqYqYqYqYqYqYqYqYqY', '管理员', 'admin'),
-('staff', '$2b$12$K0ByB.6YI2/OYrB4fQOYLe6QdRg6XnYlYqYqYqYqYqYqYqYqYqYqY', '店员', 'staff')
-ON DUPLICATE KEY UPDATE username=username;
+('admin', '$2b$12$c2ZKwbQHAI4zPlbwrn.wM.pYbIoHgkso3o0JsEQCDvdSugJnqTowO', '管理员', 'admin'),
+('staff', '$2b$12$c2ZKwbQHAI4zPlbwrn.wM.pYbIoHgkso3o0JsEQCDvdSugJnqTowO', '店员', 'staff')
+ON DUPLICATE KEY UPDATE username=username, password_hash=VALUES(password_hash);
 
 INSERT INTO kennels (code, size, status) VALUES
 ('A01', 'small', 'available'), ('A02', 'medium', 'available'), ('A03', 'large', 'available'),

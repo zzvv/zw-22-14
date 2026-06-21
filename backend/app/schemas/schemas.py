@@ -306,6 +306,46 @@ class RecentBoarding(BaseModel):
     kennel_code: str
     status: str
 
+class RevenueTrendItem(BaseModel):
+    date: str
+    sale_paid: Decimal
+    sale_unpaid: Decimal
+    boarding_paid: Decimal
+    boarding_unpaid: Decimal
+    training_paid: Decimal
+    training_unpaid: Decimal
+
+class RevenueSummary(BaseModel):
+    sale_paid: Decimal
+    sale_unpaid: Decimal
+    boarding_paid: Decimal
+    boarding_unpaid: Decimal
+    training_paid: Decimal
+    training_unpaid: Decimal
+    total_paid: Decimal
+    total_unpaid: Decimal
+    grand_total: Decimal
+
+class RevenueStatsOut(BaseModel):
+    start_date: str
+    end_date: str
+    summary: RevenueSummary
+    trend: List[RevenueTrendItem]
+
+class TrainerStatsItem(BaseModel):
+    trainer_id: int
+    trainer_name: str
+    total_sessions: int
+    total_duration_minutes: int
+    total_amount: Decimal
+    paid_amount: Decimal
+    unpaid_amount: Decimal
+
+class TrainerStatsOut(BaseModel):
+    start_date: str
+    end_date: str
+    trainers: List[TrainerStatsItem]
+
 class DashboardOut(BaseModel):
     stats: DashboardStats
     recent_boardings: List[BoardingOut]
